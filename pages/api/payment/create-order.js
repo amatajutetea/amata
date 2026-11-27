@@ -46,18 +46,52 @@ export default async function handler(req, res) {
     const itemTotal = product.price * qty;
     calculatedTotal += itemTotal;
 
+    const itemTaxable = Math.round((itemTotal / 1.05) * 100) / 100;
+    const itemGst = Math.round((itemTotal - itemTaxable) * 100) / 100;
+
     verifiedItems.push({
       id: product.id,
       name: product.name,
+      hsnCode: product.hsnCode || '0902',
+      gstRate: product.gstRate || 5,
       price: product.price,
       qty,
       total: itemTotal,
+      taxableAmount: itemTaxable,
+      gstAmount: itemGst,
       primaryImage: product.primaryImage
     });
   }
 
   if (calculatedTotal <= 0) {
     return res.status(400).json({ error: 'Invalid order total' });
+  }
+
+  // GST Breakdown calculation for Tea (HSN 0902 @ 5%)
+  // Origin State: West Bengal (Code: 19)
+  const stateStr = (address.state || '').toLowerCase().trim();
+  const pinStr = (address.pincode || '').toString().trim();
+  const isWestBengal =
+    stateStr.includes('bengal') ||
+    stateStr === 'wb' ||
+    /^(70|71|72|73|74)/.test(pinStr);
+
+  const taxableAmount = Math.round((calculatedTotal / 1.05) * 100) / 100;
+  const totalGst = Math.round((calculatedTotal - taxableAmount) * 100) / 100;
+
+  let cgst = 0;
+  let sgst = 0;
+  let igst = 0;
+  const taxType = isWestBengal ? 'INTRA_STATE' : 'INTER_STATE';
+
+  if (isWestBengal) {
+    cgst = Math.round((totalGst / 2) * 100) / 100;
+    sgst = Math.round((totalGst - cgst) * 100) / 100;
+    igst = 0;
+  } else {
+    igst = totalGst;
+    cgst = 0;
+    sgst = 0;
   }
 
   const isProd = process.env.NEXT_PUBLIC_PRODUCTION === 'TRUE';
@@ -90,16 +124,38 @@ export default async function handler(req, res) {
       }
     });
 
+    const nowIso = new Date().toISOString();
+    const invoiceNumber = `AMT-INV-${customOrderId.replace('AMT-', '')}`;
+
     const orderData = {
       orderId: customOrderId,
       uid: authoritativeUid,
       amount: calculatedTotal,
+      taxableAmount,
+      gstAmount: totalGst,
+      cgst,
+      sgst,
+      igst,
+      taxType,
+      hsnCode: '0902',
+      gstRate: 5,
+      invoiceNumber,
+      invoiceDate: nowIso,
+      sellerDetails: {
+        legalName: 'Amata Jute Tea LLP',
+        tradeName: 'Amata Brew',
+        fssai: '12826999000241',
+        gstin: process.env.SELLER_GSTIN || '19AAXCA1234F1Z5',
+        originAddress: '79 A/A GT Road West, Amulyakanan, Srerampore, Hooghly, West Bengal 712203',
+        originState: 'West Bengal',
+        originStateCode: '19'
+      },
       items: verifiedItems,
       address,
       status: 'pending',
       razorpayOrderId: rzpOrder.id,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
     };
 
     // Store in Firestore with fallback for dev testing
@@ -121,7 +177,14 @@ export default async function handler(req, res) {
       razorpayOrderId: rzpOrder.id,
       amount: rzpOrder.amount,
       currency: rzpOrder.currency,
-      key_id
+      key_id,
+      invoiceNumber,
+      taxableAmount,
+      gstAmount: totalGst,
+      cgst,
+      sgst,
+      igst,
+      taxType
     });
   } catch (err) {
     console.error('[create-order error]:', err);

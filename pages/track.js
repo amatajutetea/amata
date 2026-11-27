@@ -3,7 +3,8 @@ import { useRouter } from 'next/router';
 import Link from 'next/link';
 import Layout from '../src/components/layout/Layout';
 import OrderIssueModal from '../src/components/ui/OrderIssueModal';
-import { WarningCircle } from '@phosphor-icons/react';
+import TaxInvoiceModal from '../src/components/ui/TaxInvoiceModal';
+import { WarningCircle, FileText } from '@phosphor-icons/react';
 import styles from '../src/styles/checkout.module.css';
 
 export default function TrackPage() {
@@ -14,6 +15,7 @@ export default function TrackPage() {
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
   const [issueModalOpen, setIssueModalOpen] = useState(false);
+  const [invoiceModalOpen, setInvoiceModalOpen] = useState(false);
 
   useEffect(() => {
     if (id) {
@@ -137,6 +139,18 @@ export default function TrackPage() {
               </p>
               
               <div style={{ marginTop: '1.5rem', textAlign: 'center', display: 'flex', gap: '0.8rem', justifyContent: 'center', flexWrap: 'wrap' }}>
+                {result.order && (
+                  <button
+                    type="button"
+                    onClick={() => setInvoiceModalOpen(true)}
+                    className="amata-btn amata-btn--sand"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+                  >
+                    <FileText size={16} />
+                    <span>View Official GST Tax Invoice</span>
+                  </button>
+                )}
+
                 {result.waybill && result.waybill !== 'pending_dispatch' && (
                   <a
                     href={`https://www.delhivery.com/track/package/${result.waybill}`}
@@ -186,6 +200,12 @@ export default function TrackPage() {
         onClose={() => setIssueModalOpen(false)}
         orderId={result?.order?.orderId || result?.queryId || queryInput}
         orderStatus={result?.order?.status}
+      />
+
+      <TaxInvoiceModal
+        isOpen={invoiceModalOpen}
+        onClose={() => setInvoiceModalOpen(false)}
+        order={result?.order}
       />
     </Layout>
   );

@@ -85,6 +85,20 @@ export default async function handler(req, res) {
 
       if (delhiveryKey && orderData.address && (!delhiveryAwb || delhiveryAwb === 'pending_dispatch')) {
         try {
+          const totalWeight = orderData.items && Array.isArray(orderData.items)
+            ? orderData.items.reduce((sum, it) => sum + ((it.qty || 1) * 60), 0)
+            : 60;
+          const totalQty = orderData.items && Array.isArray(orderData.items)
+            ? orderData.items.reduce((sum, it) => sum + (it.qty || 1), 0)
+            : 1;
+
+          const taxableVal = orderData.taxableAmount || Math.round((orderData.amount / 1.05) * 100) / 100;
+          const taxVal = orderData.gstAmount || Math.round((orderData.amount - taxableVal) * 100) / 100;
+          const invNum = orderData.invoiceNumber || `AMT-INV-${orderData.orderId.replace('AMT-', '')}`;
+          const invDate = orderData.invoiceDate ? orderData.invoiceDate.split('T')[0] : new Date().toISOString().split('T')[0];
+          const sellerName = (orderData.sellerDetails && orderData.sellerDetails.legalName) || 'Amata Jute Tea LLP';
+          const sellerGst = (orderData.sellerDetails && orderData.sellerDetails.gstin) || process.env.SELLER_GSTIN || '';
+
           const shipmentData = {
             shipments: [
               {
@@ -98,8 +112,17 @@ export default async function handler(req, res) {
                 order: orderData.orderId,
                 payment_mode: 'Prepaid',
                 products_desc: 'Amata Moroheiya Prebiotic Tea',
+                hsn_code: orderData.hsnCode || '0902',
+                total_amount: orderData.amount,
+                tax_value: taxVal,
+                commodity_value: taxableVal,
+                seller_inv: invNum,
+                seller_inv_date: invDate,
+                seller_name: sellerName,
+                seller_gst_tin: sellerGst,
+                quantity: totalQty,
                 cod_amount: 0,
-                weight: 60,
+                weight: totalWeight,
                 shipping_mode: 'Surface',
               },
             ],

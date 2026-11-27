@@ -8,8 +8,9 @@ import {
   createUserWithEmailAndPassword,
   signOut
 } from 'firebase/auth';
-import { X, Package, ArrowRight, WarningCircle } from '@phosphor-icons/react';
+import { X, Package, ArrowRight, WarningCircle, FileText } from '@phosphor-icons/react';
 import OrderIssueModal from './OrderIssueModal';
+import TaxInvoiceModal from './TaxInvoiceModal';
 import styles from './ComingSoonModal.module.css';
 
 export default function AuthModal({ isOpen, onClose, user }) {
@@ -25,6 +26,8 @@ export default function AuthModal({ isOpen, onClose, user }) {
 
   const [issueModalOpen, setIssueModalOpen] = useState(false);
   const [selectedOrderForIssue, setSelectedOrderForIssue] = useState(null);
+  const [invoiceModalOpen, setInvoiceModalOpen] = useState(false);
+  const [selectedOrderForInvoice, setSelectedOrderForInvoice] = useState(null);
 
   useEffect(() => {
     document.body.style.overflow = isOpen ? 'hidden' : '';
@@ -180,7 +183,7 @@ export default function AuthModal({ isOpen, onClose, user }) {
                         {ord.items ? ord.items.map((i) => i.name).join(', ') : 'Amata Infusion'} · ₹{ord.amount?.toFixed(2)}
                       </div>
 
-                      <div style={{ display: 'flex', gap: '0.4rem', marginTop: '0.6rem' }}>
+                      <div style={{ display: 'flex', gap: '0.4rem', marginTop: '0.6rem', flexWrap: 'wrap' }}>
                         <button
                           type="button"
                           onClick={() => handleTrackClick(ord.orderId)}
@@ -193,11 +196,37 @@ export default function AuthModal({ isOpen, onClose, user }) {
                             alignItems: 'center',
                             justifyContent: 'center',
                             gap: '0.3rem',
+                            minWidth: '100px'
                           }}
                         >
                           <span>Track Live</span>
                           <ArrowRight size={14} />
                         </button>
+                        {ord.status === 'paid' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedOrderForInvoice(ord);
+                              setInvoiceModalOpen(true);
+                            }}
+                            style={{
+                              padding: '0.55rem 0.75rem',
+                              fontSize: '0.78rem',
+                              border: '1px solid rgba(0,0,0,0.15)',
+                              background: '#ffffff',
+                              borderRadius: '4px',
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.3rem',
+                              color: '#444',
+                            }}
+                            title="View GST Tax Invoice"
+                          >
+                            <FileText size={14} />
+                            <span>GST Bill</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => {
@@ -218,7 +247,7 @@ export default function AuthModal({ isOpen, onClose, user }) {
                           }}
                         >
                           <WarningCircle size={14} />
-                          <span>Help / Cancel</span>
+                          <span>Help</span>
                         </button>
                       </div>
                     </div>
@@ -349,6 +378,12 @@ export default function AuthModal({ isOpen, onClose, user }) {
         onClose={() => setIssueModalOpen(false)}
         orderId={selectedOrderForIssue?.orderId}
         orderStatus={selectedOrderForIssue?.status}
+      />
+
+      <TaxInvoiceModal
+        isOpen={invoiceModalOpen}
+        onClose={() => setInvoiceModalOpen(false)}
+        order={selectedOrderForInvoice}
       />
     </>
   );

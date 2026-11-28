@@ -16,6 +16,17 @@ export default async function handler(req, res) {
     return res.status(400).json({ error: 'Complete delivery address is required' });
   }
 
+  // Strict Indian mobile phone validation & sanitization (10 digits starting with 6-9)
+  let cleanPhone = (address.phone || '').toString().replace(/[\s\-\(\)\.]/g, '');
+  if (cleanPhone.startsWith('+91')) cleanPhone = cleanPhone.slice(3);
+  else if (cleanPhone.startsWith('91') && cleanPhone.length === 12) cleanPhone = cleanPhone.slice(2);
+  else if (cleanPhone.startsWith('0') && cleanPhone.length === 11) cleanPhone = cleanPhone.slice(1);
+
+  if (!/^[6-9]\d{9}$/.test(cleanPhone)) {
+    return res.status(400).json({ error: 'A valid 10-digit Indian mobile number (starting with 6, 7, 8, or 9) is required for shipping.' });
+  }
+  address.phone = cleanPhone;
+
   // Authoritative UID derivation: verify Firebase token if present, else fallback to 'guest'
   let authoritativeUid = 'guest';
   const authHeader = req.headers.authorization;

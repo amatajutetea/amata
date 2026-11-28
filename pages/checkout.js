@@ -16,7 +16,7 @@ import {
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import * as fpixel from '../src/lib/fpixel';
 import TaxInvoiceModal from '../src/components/ui/TaxInvoiceModal';
-import { FileText, ArrowRight, X, LockKey, CheckCircle } from '@phosphor-icons/react';
+import { FileText, ArrowRight, X, LockKey, CheckCircle, PhoneCall, WarningCircle } from '@phosphor-icons/react';
 
 export default function CheckoutPage() {
   const { items, total, clearCart } = useCart();
@@ -27,6 +27,8 @@ export default function CheckoutPage() {
   const [pincodeStatus, setPincodeStatus] = useState(null);
   const [isInvoiceOpen, setIsInvoiceOpen] = useState(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [showPhoneConfirmModal, setShowPhoneConfirmModal] = useState(false);
+  const [confirmPhone, setConfirmPhone] = useState('');
   const [authError, setAuthError] = useState('');
   const [isSignUp, setIsSignUp] = useState(false);
   const [authEmail, setAuthEmail] = useState('');
@@ -63,6 +65,11 @@ export default function CheckoutPage() {
         const parsed = JSON.parse(saved);
         if (parsed && typeof parsed === 'object') {
           setForm((prev) => ({ ...prev, ...parsed }));
+          if (parsed.confirmPhone) {
+            setConfirmPhone(parsed.confirmPhone);
+          } else if (parsed.phone) {
+            setConfirmPhone(parsed.phone);
+          }
         }
       }
     } catch (e) {
@@ -90,7 +97,7 @@ export default function CheckoutPage() {
                 city: detectedCity || prev.city,
                 state: detectedState || prev.state,
               };
-              try { sessionStorage.setItem('amata_checkout_form', JSON.stringify(updated)); } catch (e) {}
+              try { sessionStorage.setItem('amata_checkout_form', JSON.stringify({ ...updated, confirmPhone })); } catch (e) {}
               return updated;
             });
             setPincodeStatus(`✓ Auto-filled: ${detectedCity}, ${detectedState}`);
@@ -107,7 +114,7 @@ export default function CheckoutPage() {
     } else {
       setPincodeStatus(null);
     }
-  }, [form.pincode]);
+  }, [form.pincode, confirmPhone]);
 
   // Fetch user profile if logged in to pre-fill shipping address
   useEffect(() => {
@@ -118,6 +125,9 @@ export default function CheckoutPage() {
           const userDoc = await getDoc(doc(db, 'users', currentUser.uid));
           if (userDoc.exists()) {
             const data = userDoc.data();
+            if (data.phone) {
+              setConfirmPhone(data.phone);
+            }
             setForm((prev) => {
               const updated = {
                 ...prev,
@@ -130,7 +140,7 @@ export default function CheckoutPage() {
                 pincode: data.pincode || prev.pincode,
                 country: 'India',
               };
-              try { sessionStorage.setItem('amata_checkout_form', JSON.stringify(updated)); } catch (e) {}
+              try { sessionStorage.setItem('amata_checkout_form', JSON.stringify({ ...updated, confirmPhone: data.phone || prev.phone })); } catch (e) {}
               return updated;
             });
           } else {
@@ -141,7 +151,10 @@ export default function CheckoutPage() {
                 email: currentUser.email || prev.email,
                 phone: currentUser.phoneNumber || prev.phone,
               };
-              try { sessionStorage.setItem('amata_checkout_form', JSON.stringify(updated)); } catch (e) {}
+              if (currentUser.phoneNumber) {
+                setConfirmPhone(currentUser.phoneNumber);
+              }
+              try { sessionStorage.setItem('amata_checkout_form', JSON.stringify({ ...updated, confirmPhone })); } catch (e) {}
               return updated;
             });
           }
@@ -158,11 +171,46 @@ export default function CheckoutPage() {
     setForm((prev) => {
       const updated = { ...prev, [name]: value };
       try {
-        sessionStorage.setItem('amata_checkout_form', JSON.stringify(updated));
+        sessionStorage.setItem('amata_checkout_form', JSON.stringify({ ...updated, confirmPhone }));
       } catch (err) {}
       return updated;
     });
   }
+
+  function sanitizePhone(val) {
+    if (!val) return '';
+    let cleaned = val.toString().replace(/[\s\-\(\)\.]/g, '');
+    if (cleaned.startsWith('+91')) cleaned = cleaned.slice(3);
+    else if (cleaned.startsWith('91') && cleaned.length === 12) cleaned = cleaned.slice(2);
+    else if (cleaned.startsWith('0') && cleaned.length === 11) cleaned = cleaned.slice(1);
+    return cleaned;
+  }
+
+  function getPhoneFeedback(val) {
+    const cleaned = sanitizePhone(val);
+    if (!cleaned) return null;
+    if (!/^\d+$/.test(cleaned)) return { valid: false, msg: 'Only digits allowed' };
+    if (!/^[6-9]/.test(cleaned)) return { valid: false, msg: 'Indian mobile numbers start with 6, 7, 8, or 9' };
+    if (cleaned.length < 10) return { valid: false, msg: `${cleaned.length}/10 digits entered` };
+    if (cleaned.length > 10) return { valid: false, msg: 'More than 10 digits entered' };
+    return { valid: true, msg: '✓ Valid 10-digit mobile number' };
+  }
+
+  function getConfirmFeedback(primary, confirm) {
+    const cleanPrimary = sanitizePhone(primary);
+    const cleanConfirm = sanitizePhone(confirm);
+    if (!cleanConfirm) return null;
+    if (cleanConfirm !== cleanPrimary) {
+      return { valid: false, msg: '⚠️ Numbers do not match' };
+    }
+    if (!/^[6-9]\d{9}$/.test(cleanConfirm)) {
+      return { valid: false, msg: 'Incomplete or invalid number' };
+    }
+    return { valid: true, msg: '✓ Contact numbers match' };
+  }
+
+  const phoneFeedback = getPhoneFeedback(form.phone);
+  const confirmFeedback = getConfirmFeedback(form.phone, confirmPhone);
 
   async function handleGoogleSignIn() {
     setAuthLoading(true);
@@ -213,8 +261,21 @@ export default function CheckoutPage() {
   async function handleProceedToPayment(e) {
     if (e && e.preventDefault) e.preventDefault();
 
-    if (!form.name || !form.phone || !form.email || !form.address || !form.city || !form.state || !form.pincode) {
+    if (!form.name || !form.phone || !confirmPhone || !form.email || !form.address || !form.city || !form.state || !form.pincode) {
       alert('Please fill in all required shipping address fields.');
+      return;
+    }
+
+    const cleanPrimary = sanitizePhone(form.phone);
+    const cleanConfirm = sanitizePhone(confirmPhone);
+
+    if (!/^[6-9]\d{9}$/.test(cleanPrimary)) {
+      alert('Please enter a valid 10-digit Indian mobile number (starting with 6, 7, 8, or 9).');
+      return;
+    }
+
+    if (cleanPrimary !== cleanConfirm) {
+      alert('The contact numbers entered do not match. Please re-enter your mobile number accurately to avoid delivery failure.');
       return;
     }
 
@@ -224,9 +285,24 @@ export default function CheckoutPage() {
       return;
     }
 
+    // Open Phone Confirmation Dialog to give customer final verification
+    setShowPhoneConfirmModal(true);
+  }
+
+  async function handleFinalConfirmAndPay() {
+    setShowPhoneConfirmModal(false);
+    const cleanPrimary = sanitizePhone(form.phone);
+    const updatedForm = { ...form, phone: cleanPrimary };
+
     setLoading(true);
     try {
-      await saveProfile();
+      if (user) {
+        try {
+          await setDoc(doc(db, 'users', user.uid), updatedForm, { merge: true });
+        } catch (err) {
+          console.error('Error saving user profile:', err);
+        }
+      }
 
       // 1. Create order on server with verified auth token
       const token = await user.getIdToken();
@@ -240,7 +316,7 @@ export default function CheckoutPage() {
         headers,
         body: JSON.stringify({
           items,
-          address: form,
+          address: updatedForm,
         }),
       });
 
@@ -262,9 +338,9 @@ export default function CheckoutPage() {
           description: 'Moroheiya Prebiotic Tea Infusion',
           order_id: data.razorpayOrderId,
           prefill: {
-            name: form.name,
-            email: form.email,
-            contact: form.phone,
+            name: updatedForm.name,
+            email: updatedForm.email,
+            contact: cleanPrimary,
           },
           theme: {
             color: '#b7b198',
@@ -297,7 +373,7 @@ export default function CheckoutPage() {
                 setPlacedOrderInfo({
                   orderId: data.orderId,
                   delhiveryAwb: verifyData.delhiveryAwb,
-                  email: form.email,
+                  email: updatedForm.email,
                   total: data.amount / 100,
                   order: {
                     orderId: data.orderId,
@@ -313,7 +389,7 @@ export default function CheckoutPage() {
                     invoiceNumber: data.invoiceNumber || `AMT-INV-${data.orderId.replace('AMT-', '')}`,
                     invoiceDate: new Date().toISOString(),
                     items,
-                    address: form,
+                    address: updatedForm,
                     razorpayPaymentId: response.razorpay_payment_id,
                     delhiveryAwb: verifyData.delhiveryAwb,
                   }
@@ -492,7 +568,7 @@ export default function CheckoutPage() {
             <h2 className={`serif ${styles.formTitle}`}>Delivery Address</h2>
 
             <div className={styles.row}>
-              <div className={styles.field}>
+              <div className={styles.field} style={{ flex: '1 1 240px' }}>
                 <label>Full Name *</label>
                 <input
                   name="name"
@@ -502,28 +578,84 @@ export default function CheckoutPage() {
                   required
                 />
               </div>
-              <div className={styles.field}>
-                <label>Phone Number *</label>
+              <div className={styles.field} style={{ flex: '1 1 240px' }}>
+                <label>Email Address *</label>
                 <input
-                  name="phone"
-                  value={form.phone}
+                  name="email"
+                  type="email"
+                  value={form.email}
                   onChange={handleFormChange}
-                  placeholder="+91 98765 43210"
+                  placeholder="you@example.com"
                   required
                 />
               </div>
             </div>
 
-            <div className={styles.field}>
-              <label>Email Address *</label>
-              <input
-                name="email"
-                type="email"
-                value={form.email}
-                onChange={handleFormChange}
-                placeholder="you@example.com"
-                required
-              />
+            <div className={styles.row}>
+              <div className={styles.field} style={{ flex: '1 1 240px' }}>
+                <label>Mobile Number (for Delivery & Updates) *</label>
+                <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                  <span style={{
+                    position: 'absolute',
+                    left: '14px',
+                    fontSize: '0.9rem',
+                    fontWeight: 600,
+                    color: '#666',
+                    pointerEvents: 'none'
+                  }}>+91</span>
+                  <input
+                    name="phone"
+                    type="tel"
+                    value={form.phone}
+                    onChange={handleFormChange}
+                    placeholder="98765 43210"
+                    maxLength={14}
+                    style={{ paddingLeft: '48px', width: '100%' }}
+                    required
+                  />
+                </div>
+                {phoneFeedback && (
+                  <span style={{ fontSize: '0.78rem', color: phoneFeedback.valid ? '#2e7d32' : '#c00', marginTop: '0.2rem', display: 'block' }}>
+                    {phoneFeedback.msg}
+                  </span>
+                )}
+              </div>
+
+              <div className={styles.field} style={{ flex: '1 1 240px' }}>
+                <label>Confirm Mobile Number *</label>
+                <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                  <span style={{
+                    position: 'absolute',
+                    left: '14px',
+                    fontSize: '0.9rem',
+                    fontWeight: 600,
+                    color: '#666',
+                    pointerEvents: 'none'
+                  }}>+91</span>
+                  <input
+                    name="confirmPhone"
+                    type="tel"
+                    value={confirmPhone}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setConfirmPhone(val);
+                      try {
+                        const cur = JSON.parse(sessionStorage.getItem('amata_checkout_form') || '{}');
+                        sessionStorage.setItem('amata_checkout_form', JSON.stringify({ ...cur, confirmPhone: val }));
+                      } catch (err) {}
+                    }}
+                    placeholder="Re-enter 10-digit number"
+                    maxLength={14}
+                    style={{ paddingLeft: '48px', width: '100%' }}
+                    required
+                  />
+                </div>
+                {confirmFeedback && (
+                  <span style={{ fontSize: '0.78rem', color: confirmFeedback.valid ? '#2e7d32' : '#c00', marginTop: '0.2rem', display: 'block' }}>
+                    {confirmFeedback.msg}
+                  </span>
+                )}
+              </div>
             </div>
 
             <div className={styles.field}>
@@ -800,6 +932,101 @@ export default function CheckoutPage() {
                   </button>
                 </span>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Contact Number Confirmation Modal */}
+      {showPhoneConfirmModal && (
+        <div
+          style={{
+            position: 'fixed',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            backgroundColor: 'rgba(0, 0, 0, 0.65)',
+            zIndex: 10000,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '1.5rem',
+            backdropFilter: 'blur(3px)',
+          }}
+          onClick={() => setShowPhoneConfirmModal(false)}
+        >
+          <div
+            style={{
+              backgroundColor: '#ffffff',
+              borderRadius: '12px',
+              maxWidth: '460px',
+              width: '100%',
+              padding: '2.4rem 2.2rem',
+              position: 'relative',
+              boxShadow: '0 20px 40px rgba(0,0,0,0.2)',
+              textAlign: 'center',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{
+              width: '56px',
+              height: '56px',
+              borderRadius: '50%',
+              backgroundColor: '#e8f5e9',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              margin: '0 auto 1.2rem auto',
+              color: '#2e7d32'
+            }}>
+              <PhoneCall size={28} weight="fill" />
+            </div>
+
+            <span style={{ fontSize: '0.75rem', letterSpacing: '0.15em', textTransform: 'uppercase', color: '#888', fontWeight: 600 }}>
+              DELIVERY CONTACT VERIFICATION
+            </span>
+            <h3 className="serif" style={{ fontSize: '1.55rem', marginTop: '0.4rem', marginBottom: '0.6rem', color: '#2a241f' }}>
+              Confirm Contact Number
+            </h3>
+
+            <div style={{
+              background: '#fcfbfa',
+              border: '2px solid #b7b198',
+              borderRadius: '8px',
+              padding: '1.1rem',
+              margin: '1.2rem 0',
+            }}>
+              <div style={{ fontSize: '0.75rem', color: '#777', textTransform: 'uppercase', letterSpacing: '0.1em' }}>
+                Delivery Phone Number
+              </div>
+              <div style={{ fontSize: '1.7rem', fontWeight: 700, color: '#1a1a1a', letterSpacing: '0.05em', marginTop: '0.2rem' }}>
+                +91 {sanitizePhone(form.phone)}
+              </div>
+            </div>
+
+            <p style={{ fontSize: '0.85rem', color: '#555', lineHeight: 1.5, marginBottom: '1.8rem' }}>
+              Delhivery courier executives will call and send WhatsApp dispatch updates to this number. Please ensure it is accurate to avoid shipment return.
+            </p>
+
+            <div style={{ display: 'flex', gap: '0.8rem', justifyContent: 'center' }}>
+              <button
+                type="button"
+                onClick={() => setShowPhoneConfirmModal(false)}
+                className="amata-btn amata-btn--sand"
+                style={{ flex: 1, padding: '0.85rem' }}
+              >
+                Edit Number
+              </button>
+              <button
+                type="button"
+                onClick={handleFinalConfirmAndPay}
+                className="amata-btn"
+                disabled={loading}
+                style={{ flex: 1.4, padding: '0.85rem' }}
+              >
+                {loading ? 'Initializing...' : `Confirm & Pay`}
+              </button>
             </div>
           </div>
         </div>
